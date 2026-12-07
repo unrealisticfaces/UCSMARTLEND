@@ -24,6 +24,7 @@ export default function AdminDashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [txSearchQuery, setTxSearchQuery] = useState('');
   const [roleCooldowns, setRoleCooldowns] = useState({});
+  const [permCooldowns, setPermCooldowns] = useState({});
   
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
@@ -45,7 +46,6 @@ export default function AdminDashboard() {
   const [syncedHover, setSyncedHover] = useState(null);
   const [activityHover, setActivityHover] = useState(null);
 
-  // Tick down active role cooldowns every second
   useEffect(() => {
     const hasActive = Object.values(roleCooldowns).some(sec => sec > 0);
     if (!hasActive) return;
@@ -62,6 +62,23 @@ export default function AdminDashboard() {
 
     return () => clearInterval(timer);
   }, [roleCooldowns]);
+
+  useEffect(() => {
+    const hasActive = Object.values(permCooldowns).some(sec => sec > 0);
+    if (!hasActive) return;
+
+    const timer = setInterval(() => {
+      setPermCooldowns(prev => {
+        const next = {};
+        Object.entries(prev).forEach(([uid, sec]) => {
+          if (sec > 1) next[uid] = sec - 1;
+        });
+        return next;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [permCooldowns]);
 
   const adminTabs = [
     { id: 'overview', label: 'Analytics Dashboard', icon: LayoutDashboard, onClick: () => { setActiveTab('overview'); setTxPage(1); } },
@@ -229,13 +246,19 @@ export default function AdminDashboard() {
     requestConfirm('Modify Role', `Change ${u.name}'s access level to ${newRole.toUpperCase()}?`, async () => {
       setRoleCooldowns(prev => ({ ...prev, [u.uid]: 3 }));
       await updateUserRole(u.uid, newRole);
-      showToast(`${u.name}'s role updated to ${newRole.toUpperCase()}. Please wait 3s before changing again.`, 'success');
+      showToast(`${u.name}'s role updated to ${newRole.toUpperCase()} `, 'success');
     });
   };
 
-  const togglePermission = (u, permKey) => {
+  const togglePermission = async (u, permKey) => {
+    if (permCooldowns[u.uid] > 0) {
+      return showToast(`Please wait ${permCooldowns[u.uid]}s before updating ${u.name}'s permissions again.`, 'warning');
+    }
     const currentPerms = u.permissions || { create: false, read: true, update: false, delete: false };
-    updateUserPermissions(u.uid, { ...currentPerms, [permKey]: !currentPerms[permKey] });
+    const nextValue = !currentPerms[permKey];
+    setPermCooldowns(prev => ({ ...prev, [u.uid]: 3 }));
+    await updateUserPermissions(u.uid, { ...currentPerms, [permKey]: nextValue });
+    showToast(`${u.name}'s ${permKey.toUpperCase()} permission ${nextValue ? 'enabled' : 'disabled'} `, 'success');
   };
 
   const handleSecureActionSubmit = async (e) => {
@@ -660,8 +683,10 @@ export default function AdminDashboard() {
               <tbody className="divide-y divide-gray-100 dark:divide-tabler-border">
                 {paginatedUsers.map((u, index) => {
                   const isSelf = u.uid === user?.uid;
-                  const cooldownSec = roleCooldowns[u.uid] || 0;
-                  const isRoleLocked = isSelf || cooldownSec > 0;
+                  const roleCooldownSec = roleCooldowns[u.uid] || 0;
+                  const permCooldownSec = permCooldowns[u.uid] || 0;
+                  const isRoleLocked = isSelf || roleCooldownSec > 0;
+                  const isPermLocked = u.role === 'admin' || isSelf || permCooldownSec > 0;
                   return (
                   <tr key={u.uid || `usr-${index}`} className="hover:bg-gray-50 dark:hover:bg-tabler-border/30 transition-colors">
                     <td className="px-5 py-3 flex items-center gap-4">
@@ -687,20 +712,27 @@ export default function AdminDashboard() {
                           <option value="sao">SAO Staff</option>
                           <option value="admin">Admin</option>
                         </select>
-                        {cooldownSec > 0 && (
+                        {roleCooldownSec > 0 && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-tabler-warning bg-tabler-warning/10 border border-tabler-warning/20 px-2 py-0.5 rounded-full animate-pulse">
-                            <Clock className="w-3 h-3" /> {cooldownSec}s
+                            <Clock className="w-3 h-3" /> {roleCooldownSec}s
                           </span>
                         )}
                       </div>
                     </td>
                     <td className="px-5 py-3">
                       {(u.role === 'sao' || u.role === 'admin') ? (
-                        <div className={`flex items-center gap-4 text-xs font-bold text-gray-600 dark:text-gray-300 ${isSelf ? 'opacity-70' : ''}`}>
-                          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={u.permissions?.create || false} onChange={() => togglePermission(u, 'create')} disabled={u.role === 'admin' || isSelf} className="accent-tabler-primary cursor-pointer disabled:cursor-not-allowed" /> Create</label>
-                          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={u.permissions?.read || false} onChange={() => togglePermission(u, 'read')} disabled={u.role === 'admin' || isSelf} className="accent-tabler-primary cursor-pointer disabled:cursor-not-allowed" /> Read</label>
-                          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={u.permissions?.update || false} onChange={() => togglePermission(u, 'update')} disabled={u.role === 'admin' || isSelf} className="accent-tabler-primary cursor-pointer disabled:cursor-not-allowed" /> Update</label>
-                          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={u.permissions?.delete || false} onChange={() => togglePermission(u, 'delete')} disabled={u.role === 'admin' || isSelf} className="accent-tabler-primary cursor-pointer disabled:cursor-not-allowed" /> Delete</label>
+                        <div className="flex items-center gap-3">
+                          <div className={`flex items-center gap-4 text-xs font-bold text-gray-600 dark:text-gray-300 ${isPermLocked ? 'opacity-60' : ''}`}>
+                            <label className={`flex items-center gap-1.5 ${isPermLocked ? 'cursor-not-allowed' : 'cursor-pointer'}`}><input type="checkbox" checked={u.permissions?.create || false} onChange={() => togglePermission(u, 'create')} disabled={isPermLocked} className="accent-tabler-primary cursor-pointer disabled:cursor-not-allowed" /> Create</label>
+                            <label className={`flex items-center gap-1.5 ${isPermLocked ? 'cursor-not-allowed' : 'cursor-pointer'}`}><input type="checkbox" checked={u.permissions?.read || false} onChange={() => togglePermission(u, 'read')} disabled={isPermLocked} className="accent-tabler-primary cursor-pointer disabled:cursor-not-allowed" /> Read</label>
+                            <label className={`flex items-center gap-1.5 ${isPermLocked ? 'cursor-not-allowed' : 'cursor-pointer'}`}><input type="checkbox" checked={u.permissions?.update || false} onChange={() => togglePermission(u, 'update')} disabled={isPermLocked} className="accent-tabler-primary cursor-pointer disabled:cursor-not-allowed" /> Update</label>
+                            <label className={`flex items-center gap-1.5 ${isPermLocked ? 'cursor-not-allowed' : 'cursor-pointer'}`}><input type="checkbox" checked={u.permissions?.delete || false} onChange={() => togglePermission(u, 'delete')} disabled={isPermLocked} className="accent-tabler-primary cursor-pointer disabled:cursor-not-allowed" /> Delete</label>
+                          </div>
+                          {permCooldownSec > 0 && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-tabler-warning bg-tabler-warning/10 border border-tabler-warning/20 px-2 py-0.5 rounded-full animate-pulse">
+                              <Clock className="w-3 h-3" /> {permCooldownSec}s
+                            </span>
+                          )}
                         </div>
                       ) : <span className="text-xs text-gray-400 italic">Student accounts are read-only.</span>}
                     </td>

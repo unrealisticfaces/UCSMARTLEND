@@ -10,13 +10,18 @@ import SaoDashboard from './pages/SaoDashboard';
 import StudentDashboard from './pages/StudentDashboard';
 import Profile from './pages/Profile';
 
-// Global Overlays: Handles the Loading Screen and Toasts across ALL routes
 const GlobalOverlays = () => {
   const { toast, clearToast, isAuthReady } = useApp();
   
   return (
     <>
-      {/* Smooth Branded Loading Screen (Replaces White Flash) */}
+      <style>{`
+        @keyframes toastShrink {
+          from { width: 100%; }
+          to { width: 0%; }
+        }
+      `}</style>
+
       {!isAuthReady && (
         <div className="fixed inset-0 z-[300] bg-gray-50 dark:bg-[#182433] flex flex-col items-center justify-center transition-colors">
           <div className="bg-gradient-to-br from-tabler-primary to-[#8b5cf6] text-white p-3 rounded-2xl shadow-lg mb-6 animate-pulse">
@@ -29,26 +34,37 @@ const GlobalOverlays = () => {
         </div>
       )}
 
-      {/* UPGRADED: Modern Non-Blocking Bottom-Right Toast System */}
       {toast && (
-        <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-[200] animate-in slide-in-from-bottom-5 sm:slide-in-from-right-8 fade-in duration-300">
-          <div className="bg-white dark:bg-tabler-card border border-gray-200 dark:border-tabler-border rounded-lg shadow-xl p-4 flex items-start gap-4 max-w-sm w-full pointer-events-auto">
-            <div className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center ${
-              toast.type === 'success' ? 'bg-tabler-success/10 text-tabler-success' : 
-              toast.type === 'warning' ? 'bg-tabler-warning/10 text-tabler-warning' : 
-              'bg-tabler-danger/10 text-tabler-danger'
-            }`}>
-              {toast.type === 'success' ? <Check className="w-5 h-5" /> : toast.type === 'warning' ? <AlertTriangle className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
+        <div key={toast.message} className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-[200] animate-in slide-in-from-bottom-5 sm:slide-in-from-right-8 fade-in duration-300">
+          <div className="bg-white dark:bg-tabler-card border border-gray-200 dark:border-tabler-border rounded-lg shadow-xl max-w-sm w-full pointer-events-auto overflow-hidden">
+            <div className="p-4 flex items-start gap-4">
+              <div className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center ${
+                toast.type === 'success' ? 'bg-tabler-success/10 text-tabler-success' : 
+                toast.type === 'warning' ? 'bg-tabler-warning/10 text-tabler-warning' : 
+                'bg-tabler-danger/10 text-tabler-danger'
+              }`}>
+                {toast.type === 'success' ? <Check className="w-5 h-5" /> : toast.type === 'warning' ? <AlertTriangle className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
+              </div>
+              <div className="flex-1 min-w-0 pt-0.5">
+                <h3 className="text-sm font-bold text-gray-900 dark:text-white">
+                  {toast.type === 'success' ? 'Success' : toast.type === 'warning' ? 'Attention' : 'Error'}
+                </h3>
+                <p className="text-xs text-gray-600 dark:text-tabler-muted mt-1 leading-relaxed">{toast.message}</p>
+              </div>
+              <button onClick={clearToast} className="shrink-0 text-gray-400 hover:text-gray-600 dark:hover:text-white transition-colors">
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <div className="flex-1 min-w-0 pt-0.5">
-              <h3 className="text-sm font-bold text-gray-900 dark:text-white">
-                {toast.type === 'success' ? 'Success' : toast.type === 'warning' ? 'Attention' : 'Error'}
-              </h3>
-              <p className="text-xs text-gray-600 dark:text-tabler-muted mt-1 leading-relaxed">{toast.message}</p>
+            <div className="h-1 w-full bg-gray-100 dark:bg-tabler-border/40">
+              <div
+                className={`h-full ${
+                  toast.type === 'success' ? 'bg-tabler-success' :
+                  toast.type === 'warning' ? 'bg-tabler-warning' :
+                  'bg-tabler-danger'
+                }`}
+                style={{ animation: 'toastShrink 4s linear forwards' }}
+              />
             </div>
-            <button onClick={clearToast} className="shrink-0 text-gray-400 hover:text-gray-600 dark:hover:text-white transition-colors">
-              <X className="w-4 h-4" />
-            </button>
           </div>
         </div>
       )}
@@ -56,17 +72,16 @@ const GlobalOverlays = () => {
   );
 };
 
-// Route Guards uses isAuthReady instead of isLoading
 const ProtectedRoute = ({ children }) => {
   const { user, isAuthReady } = useApp();
-  if (!isAuthReady) return null; // Overlays handles visual loading
+  if (!isAuthReady) return null;
   if (!user) return <Navigate to="/login" replace />;
   return children;
 };
 
 const AuthRoute = ({ children }) => {
   const { user, isAuthReady } = useApp();
-  if (!isAuthReady) return null; // Prevents unmounting Login mid-flight
+  if (!isAuthReady) return null;
   if (user) return <Navigate to={`/${user.role}`} replace />;
   return children;
 };
