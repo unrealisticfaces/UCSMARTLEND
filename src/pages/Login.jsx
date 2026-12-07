@@ -41,7 +41,7 @@ export default function Login() {
   };
 
   const handleMouseLeave = () => {
-    if(!isSpinning) setTilt({ x: 0, y: 0 });
+    if (!isSpinning) setTilt({ x: 0, y: 0 });
   };
 
   const handleLogoClick = () => {
@@ -59,7 +59,7 @@ export default function Login() {
       <div className="w-full lg:w-1/2 flex flex-col justify-center px-8 sm:px-16 xl:px-24 z-20 bg-white dark:bg-[#182433] shadow-[10px_0_30px_rgba(0,0,0,0.1)]">
         <div className="max-w-[380px] w-full mx-auto">
           <div className="flex items-center gap-4 mb-10">
-            <img src="https://uc.edu.ph/wp-content/uploads/2026/06/uc-logo-scaled-1-scaled.webp" alt="UC Logo" className="h-14 w-auto object-contain" />
+            <img src="/uc-logo.webp" alt="UC Logo" className="h-14 w-auto object-contain" />
             <div className="h-10 w-px bg-gray-300 dark:bg-gray-700"></div>
             <div className="flex flex-col">
               <span className="text-2xl font-extrabold bg-clip-text text-transparent bg-gradient-to-r from-tabler-primary to-[#8b5cf6] tracking-tight leading-none">SmartLend</span>
@@ -134,7 +134,7 @@ export default function Login() {
           <div className="absolute inset-0 bg-white/5 blur-[60px] rounded-full transform -translate-z-12 group-hover:bg-white/10 transition-colors duration-500"></div>
           
           <img 
-            src="https://uc.edu.ph/wp-content/uploads/2026/06/uc-logo-scaled-1-scaled.webp" 
+            src="/uc-logo.webp" 
             alt="Interactive UC Logo" 
             className="w-[450px] h-auto object-contain drop-shadow-[0_20px_50px_rgba(0,0,0,0.5)] select-none pointer-events-none"
           />

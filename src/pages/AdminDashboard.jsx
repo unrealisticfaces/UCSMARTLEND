@@ -1,6 +1,6 @@
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
-import { Plus, Package, ShieldCheck, RefreshCcw, Users, Edit, Trash2, Database, Search, X, LayoutDashboard, ShieldAlert, Tags, TrendingUp, UserPlus, Settings, Download, Upload, AlertOctagon, Lock, ChevronDown } from 'lucide-react';
+import { Plus, Package, ShieldCheck, RefreshCcw, Users, Edit, Trash2, Database, Search, X, LayoutDashboard, ShieldAlert, Tags, TrendingUp, UserPlus, Settings, Download, Upload, AlertOctagon, Lock, ChevronDown, Clock } from 'lucide-react';
 
 const Pagination = ({ page, setPage, total, perPage = 8 }) => {
   const totalPages = Math.ceil(total / perPage);
@@ -23,6 +23,7 @@ export default function AdminDashboard() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [txSearchQuery, setTxSearchQuery] = useState('');
+  const [roleCooldowns, setRoleCooldowns] = useState({});
   
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
@@ -44,9 +45,27 @@ export default function AdminDashboard() {
   const [syncedHover, setSyncedHover] = useState(null);
   const [activityHover, setActivityHover] = useState(null);
 
+  // Tick down active role cooldowns every second
+  useEffect(() => {
+    const hasActive = Object.values(roleCooldowns).some(sec => sec > 0);
+    if (!hasActive) return;
+
+    const timer = setInterval(() => {
+      setRoleCooldowns(prev => {
+        const next = {};
+        Object.entries(prev).forEach(([uid, sec]) => {
+          if (sec > 1) next[uid] = sec - 1;
+        });
+        return next;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [roleCooldowns]);
+
   const adminTabs = [
     { id: 'overview', label: 'Analytics Dashboard', icon: LayoutDashboard, onClick: () => { setActiveTab('overview'); setTxPage(1); } },
-    { id: 'inventory', label: 'Asset Database', icon: Database, onClick: () => { setActiveTab('inventory'); setInvPage(1); } },
+    { id: 'inventory', label: 'Product Items', icon: Database, onClick: () => { setActiveTab('inventory'); setInvPage(1); } },
     { id: 'users', label: 'User Management', icon: Users, onClick: () => { setActiveTab('users'); setUserPage(1); } },
     { id: 'genres', label: 'Categories', icon: Tags, onClick: () => setActiveTab('genres') },
     { id: 'system', label: 'System Config', icon: Settings, onClick: () => setActiveTab('system') }
@@ -201,6 +220,17 @@ export default function AdminDashboard() {
         setNewGenre('');
       });
     }
+  };
+
+  const handleRoleChange = (u, newRole) => {
+    if (roleCooldowns[u.uid] > 0) {
+      return showToast(`Please wait ${roleCooldowns[u.uid]}s before changing ${u.name}'s role again.`, 'warning');
+    }
+    requestConfirm('Modify Role', `Change ${u.name}'s access level to ${newRole.toUpperCase()}?`, async () => {
+      setRoleCooldowns(prev => ({ ...prev, [u.uid]: 3 }));
+      await updateUserRole(u.uid, newRole);
+      showToast(`${u.name}'s role updated to ${newRole.toUpperCase()}. Please wait 3s before changing again.`, 'success');
+    });
   };
 
   const togglePermission = (u, permKey) => {
@@ -568,14 +598,14 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* Asset Database Tab */}
+      {/* Product Items Tab */}
       {activeTab === 'inventory' && (
         <div className="bg-white dark:bg-tabler-card border border-gray-200 dark:border-tabler-border rounded-lg shadow-sm flex flex-col overflow-hidden animate-in fade-in">
           <div className="p-4 border-b border-gray-200 dark:border-tabler-border flex flex-col sm:flex-row justify-between items-center gap-4 bg-gray-50/50 dark:bg-tabler-body/30">
             <div className="flex items-center gap-3 w-full sm:w-auto">
               <div className="relative w-full sm:w-auto">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 dark:text-tabler-muted" />
-                <input type="text" placeholder="Search database..." value={searchQuery} onChange={(e) => { setSearchQuery(e.target.value); setInvPage(1); }} className="w-full sm:w-64 pl-9 pr-3 py-2 sm:py-1.5 bg-white dark:bg-tabler-body border border-gray-300 dark:border-tabler-border rounded text-sm outline-none focus:border-tabler-primary" />
+                <input type="text" placeholder="Search product items..." value={searchQuery} onChange={(e) => { setSearchQuery(e.target.value); setInvPage(1); }} className="w-full sm:w-64 pl-9 pr-3 py-2 sm:py-1.5 bg-white dark:bg-tabler-body border border-gray-300 dark:border-tabler-border rounded text-sm outline-none focus:border-tabler-primary" />
               </div>
             </div>
             <button onClick={() => { setEditingItem(null); setItemForm({name:'', inventory_code:'', category:(genres[0]?.name || 'Uncategorized'), status:'Available', image: '', description: ''}); setIsItemModalOpen(true); }} className="w-full sm:w-auto px-4 py-2 sm:py-1.5 bg-tabler-primary text-white rounded text-sm font-medium hover:bg-[#1d5fb3] flex items-center justify-center gap-1.5"><Plus className="w-4 h-4" /> Add Asset</button>
@@ -630,6 +660,8 @@ export default function AdminDashboard() {
               <tbody className="divide-y divide-gray-100 dark:divide-tabler-border">
                 {paginatedUsers.map((u, index) => {
                   const isSelf = u.uid === user?.uid;
+                  const cooldownSec = roleCooldowns[u.uid] || 0;
+                  const isRoleLocked = isSelf || cooldownSec > 0;
                   return (
                   <tr key={u.uid || `usr-${index}`} className="hover:bg-gray-50 dark:hover:bg-tabler-border/30 transition-colors">
                     <td className="px-5 py-3 flex items-center gap-4">
@@ -640,23 +672,27 @@ export default function AdminDashboard() {
                       </div>
                     </td>
                     <td className="px-5 py-3">
-                      <select 
-                        value={u.role || 'student'} 
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          requestConfirm('Modify Role', `Change ${u.name}'s access level to ${val.toUpperCase()}?`, () => updateUserRole(u.uid, val));
-                        }}
-                        disabled={isSelf} 
-                        className={`text-xs font-bold uppercase px-2 py-1 rounded border outline-none cursor-pointer transition-colors ${
-                          u.role === 'admin' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-800' :
-                          u.role === 'sao' ? 'bg-tabler-success/10 text-tabler-success border-tabler-success/20' : 
-                          'bg-tabler-primary/10 text-tabler-primary border-tabler-primary/20'
-                        } ${isSelf ? 'opacity-70 cursor-not-allowed' : ''}`}
-                      >
-                        <option value="student">Student</option>
-                        <option value="sao">SAO Staff</option>
-                        <option value="admin">Admin</option>
-                      </select>
+                      <div className="flex items-center gap-2">
+                        <select 
+                          value={u.role || 'student'} 
+                          onChange={(e) => handleRoleChange(u, e.target.value)}
+                          disabled={isRoleLocked} 
+                          className={`text-xs font-bold uppercase px-2 py-1 rounded border outline-none cursor-pointer transition-colors ${
+                            u.role === 'admin' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-800' :
+                            u.role === 'sao' ? 'bg-tabler-success/10 text-tabler-success border-tabler-success/20' : 
+                            'bg-tabler-primary/10 text-tabler-primary border-tabler-primary/20'
+                          } ${isRoleLocked ? 'opacity-60 cursor-not-allowed' : ''}`}
+                        >
+                          <option value="student">Student</option>
+                          <option value="sao">SAO Staff</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                        {cooldownSec > 0 && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-tabler-warning bg-tabler-warning/10 border border-tabler-warning/20 px-2 py-0.5 rounded-full animate-pulse">
+                            <Clock className="w-3 h-3" /> {cooldownSec}s
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-5 py-3">
                       {(u.role === 'sao' || u.role === 'admin') ? (

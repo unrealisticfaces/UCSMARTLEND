@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { useState } from 'react';
 
 export default function Layout() {
-  const { user, logout, isDarkMode, setIsDarkMode, notifications, markNotificationsRead, clearAllNotifications, isLoading, transactions, inventory, confirmConfig, cancelConfirm, executeConfirm } = useApp();
+  const { user, logout, isDarkMode, setIsDarkMode, notifications, markNotificationRead, markNotificationsRead, clearAllNotifications, isLoading, transactions, inventory, confirmConfig, cancelConfirm, executeConfirm } = useApp();
   const navigate = useNavigate();
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -61,7 +61,7 @@ export default function Layout() {
             {user && (
               <>
                 <div className="relative">
-                  <button onClick={() => { setNotifOpen(!notifOpen); setProfileOpen(false); if(!notifOpen) markNotificationsRead(); }} className="relative text-gray-500 p-2 rounded-md hover:bg-gray-100 dark:hover:bg-tabler-border/30">
+                  <button onClick={() => { setNotifOpen(!notifOpen); setProfileOpen(false); }} className="relative text-gray-500 p-2 rounded-md hover:bg-gray-100 dark:hover:bg-tabler-border/30">
                     <Bell className="w-5 h-5" />
                     {unreadCount > 0 && <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-tabler-danger rounded-full border-2 border-white dark:border-tabler-card"></span>}
                   </button>
@@ -70,18 +70,46 @@ export default function Layout() {
                       <div className="fixed inset-0 z-40" onClick={() => setNotifOpen(false)}></div>
                       <div className="fixed left-4 right-4 top-[4.25rem] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80 bg-white dark:bg-tabler-card border rounded-lg sm:rounded-md shadow-2xl z-50 overflow-hidden dark:border-tabler-border animate-in fade-in slide-in-from-top-2">
                         <div className="px-4 py-3 border-b bg-gray-50 dark:bg-tabler-body/50 dark:border-tabler-border flex justify-between items-center">
-                          <h3 className="font-semibold text-sm">Notifications</h3>
-                          {notifications.length > 0 && (
-                            <button onClick={clearAllNotifications} className="text-[10px] font-bold text-gray-500 hover:text-tabler-danger uppercase tracking-wider transition-colors">Clear All</button>
-                          )}
+                          <div className="flex items-center gap-2">
+                            <h3 className="font-semibold text-sm">Notifications</h3>
+                            {unreadCount > 0 && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-bold bg-blue-100 text-tabler-primary dark:bg-tabler-primary/20 rounded-full">{unreadCount}</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-3">
+                            {unreadCount > 0 && (
+                              <button onClick={markNotificationsRead} className="text-[10px] font-bold text-tabler-primary hover:underline uppercase tracking-wider transition-colors">Mark all read</button>
+                            )}
+                            {notifications.length > 0 && (
+                              <button onClick={clearAllNotifications} className="text-[10px] font-bold text-gray-500 hover:text-tabler-danger uppercase tracking-wider transition-colors">Clear</button>
+                            )}
+                          </div>
                         </div>
                         <div className="max-h-80 overflow-y-auto">
-                          {notifications.length === 0 ? <div className="p-4 text-center text-sm text-gray-500">No new notifications.</div> : notifications.map(n => (
-                            <div key={n.id} className={`p-4 border-b hover:bg-gray-50 dark:hover:bg-tabler-body/50 dark:border-tabler-border/50 ${!n.read ? 'bg-blue-50/50 dark:bg-tabler-primary/5' : ''}`}>
-                              <div className="flex justify-between items-start mb-1"><h4 className="text-sm font-semibold">{n.title}</h4><span className="text-[10px] text-gray-500">{n.time}</span></div>
-                              <p className="text-xs text-gray-600 dark:text-gray-400">{n.message}</p>
-                            </div>
-                          ))}
+                          {notifications.length === 0 ? (
+                            <div className="p-6 text-center text-sm text-gray-500">No new notifications.</div>
+                          ) : (
+                            notifications.map(n => (
+                              <div
+                                key={n.id}
+                                onClick={() => { if (!n.read) markNotificationRead(n.id); }}
+                                className={`p-4 border-b transition-colors cursor-pointer dark:border-tabler-border/50 ${
+                                  !n.read
+                                    ? 'bg-blue-50/90 hover:bg-blue-100/70 dark:bg-blue-900/25 dark:hover:bg-blue-900/35 border-l-4 border-l-tabler-primary'
+                                    : 'bg-white dark:bg-tabler-card hover:bg-gray-50 dark:hover:bg-tabler-body/50'
+                                }`}
+                              >
+                                <div className="flex justify-between items-start gap-2 mb-1">
+                                  <div className="flex items-center gap-2">
+                                    {!n.read && <span className="w-2 h-2 rounded-full bg-tabler-primary shrink-0"></span>}
+                                    <h4 className={`text-sm ${!n.read ? 'font-bold text-gray-900 dark:text-white' : 'font-semibold text-gray-700 dark:text-gray-300'}`}>{n.title}</h4>
+                                  </div>
+                                  <span className="text-[10px] text-gray-500 shrink-0">{n.time}</span>
+                                </div>
+                                <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">{n.message}</p>
+                              </div>
+                            ))
+                          )}
                         </div>
                       </div>
                     </>

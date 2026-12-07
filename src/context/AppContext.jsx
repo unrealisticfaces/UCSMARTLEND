@@ -14,6 +14,8 @@ import { ref, onValue, set, update, remove, get } from 'firebase/database';
 
 const AppContext = createContext();
 
+const INACTIVITY_LIMIT_MS = 3 * 60 * 1000; // 3 minutes
+
 export function AppProvider({ children }) {
   const [inventory, setInventory] = useState([]);
   const [transactions, setTransactions] = useState([]);
@@ -49,56 +51,200 @@ export function AppProvider({ children }) {
     checkAdmin();
   }, []);
 
+  // Automatic logout after 3 minutes of inactivity
   useEffect(() => {
-    const usersRef = ref(db, 'users');
-    const unsubUsers = onValue(usersRef, (snap) => {
-      if (snap.exists()) {
-        const usersArray = [];
-        snap.forEach((childSnap) => { usersArray.push({ uid: childSnap.key, ...childSnap.val() }); });
-        setUsersList(usersArray);
-        setHasAdmin(usersArray.some(u => u.role === 'admin'));
-      } else {
-        setUsersList([]);
-        setHasAdmin(false);
+    if (!user?.uid) return;
+
+    let inactivityTimer;
+
+    const handleInactivityLogout = async () => {
+      await signOut(auth);
+      setToast({
+        message: 'You were automatically logged out due to 3 minutes of inactivity.',
+        type: 'warning'
+      });
+      setTimeout(() => setToast(null), 5000);
+    };
+
+    const resetTimer = () => {
+      if (inactivityTimer) clearTimeout(inactivityTimer);
+      inactivityTimer = setTimeout(handleInactivityLogout, INACTIVITY_LIMIT_MS);
+    };
+
+    const activityEvents = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
+    activityEvents.forEach((event) => window.addEventListener(event, resetTimer, { passive: true }));
+
+    resetTimer();
+
+    return () => {
+      if (inactivityTimer) clearTimeout(inactivityTimer);
+      activityEvents.forEach((event) => window.removeEventListener(event, resetTimer));
+    };
+  }, [user?.uid]);
+
+  // Force fresh data sync when returning to the live tab
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid) return;
+
+    const syncLiveData = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const [invSnap, txSnap, usersSnap, notifSnap, genreSnap] = await Promise.all([
+          get(ref(db, 'inventory')),
+          get(ref(db, 'transactions')),
+          get(ref(db, 'users')),
+          get(ref(db, `notifications/${uid}`)),
+          get(ref(db, 'genres'))
+        ]);
+
+        setInventory(invSnap.exists() ? Object.values(invSnap.val()) : []);
+        setTransactions(txSnap.exists() ? Object.values(txSnap.val()).sort((a, b) => b.transaction_id.localeCompare(a.transaction_id)) : []);
+        setGenres(genreSnap.exists() ? Object.values(genreSnap.val()) : []);
+        setNotifications(notifSnap.exists() ? Object.values(notifSnap.val()).sort((a, b) => b.timestamp - a.timestamp) : []);
+
+        if (usersSnap.exists()) {
+          const usersArray = Object.entries(usersSnap.val()).map(([key, val]) => ({ uid: key, ...val }));
+          setUsersList(usersArray);
+          setHasAdmin(usersArray.some(u => u.role === 'admin'));
+        }
+      } catch (err) {
+        console.error('Tab focus sync error:', err);
       }
-    });
-    return () => unsubUsers();
-  }, []);
+    };
+
+    window.addEventListener('focus', syncLiveData);
+    document.addEventListener('visibilitychange', syncLiveData);
+
+    return () => {
+      window.removeEventListener('focus', syncLiveData);
+      document.removeEventListener('visibilitychange', syncLiveData);
+    };
+  }, [user?.uid]);
 
   const sendNotification = async (targetUid, title, message, customId = null) => {
-    const id = customId || `notif_${Date.now()}_${Math.floor(Math.random()*1000)}`;
-    const time = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-    await set(ref(db, `notifications/${targetUid}/${id}`), {
-      id, title, message, time, read: false, timestamp: Date.now()
-    });
-  };
-
-  const notifyRole = async (targetRole, title, message) => {
-    const snap = await get(ref(db, 'users'));
-    if(snap.exists()){
-      Object.entries(snap.val()).forEach(([uid, u]) => {
-        if(u.role === targetRole) sendNotification(uid, title, message);
+    if (!targetUid) return;
+    try {
+      const id = customId || `notif_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      await set(ref(db, `notifications/${targetUid}/${id}`), {
+        id, title, message, time, read: false, timestamp: Date.now()
       });
+    } catch (err) {
+      console.error('Failed to send notification:', err);
     }
   };
 
-  const attachUserListeners = (uid, userData) => {
-    setUser(userData);
-    onValue(ref(db, `users/${uid}`), (s) => { if (s.exists()) setUser({ uid, ...s.val() }); });
-    onValue(ref(db, 'inventory'), (s) => setInventory(s.val() ? Object.values(s.val()) : []));
-    onValue(ref(db, 'transactions'), (s) => setTransactions(s.val() ? Object.values(s.val()).sort((a, b) => b.transaction_id.localeCompare(a.transaction_id)) : []));
-    onValue(ref(db, `notifications/${uid}`), (s) => {
-      const notifs = s.val() ? Object.values(s.val()) : [];
-      setNotifications(notifs.sort((a, b) => b.timestamp - a.timestamp));
-    });
-    onValue(ref(db, 'genres'), (s) => setGenres(s.val() ? Object.values(s.val()) : []));
+  const notifyRole = async (targetRole, title, message) => {
+    try {
+      const snap = await get(ref(db, 'users'));
+      if (snap.exists()) {
+        const tasks = Object.entries(snap.val())
+          .filter(([, u]) => u.role === targetRole)
+          .map(([uid]) => sendNotification(uid, title, message));
+        await Promise.all(tasks);
+      }
+    } catch (err) {
+      console.error(`Failed to notify role ${targetRole}:`, err);
+    }
+  };
 
-    if (userData.role === 'student') {
+  // 1. Auth Listener: Single source of truth for user session
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (authUser) => {
+      if (authUser) {
+        if (isRegisteringRef.current) {
+          setIsAuthReady(true);
+          return;
+        }
+
+        try {
+          const snap = await get(ref(db, `users/${authUser.uid}`));
+          if (snap.exists()) {
+            setUser({ uid: authUser.uid, ...snap.val() });
+          } else {
+            await signOut(auth);
+            setUser(null);
+          }
+        } catch (err) {
+          console.error('Auth profile fetch error:', err);
+          setUser(null);
+        }
+      } else {
+        setUser(null);
+        setUsersList([]);
+        setInventory([]);
+        setTransactions([]);
+        setNotifications([]);
+        setGenres([]);
+      }
+      setIsAuthReady(true);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // 2. Real-Time Database Listeners: Attached cleanly whenever user.uid is active
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid) return;
+
+    const unsubUser = onValue(
+      ref(db, `users/${uid}`),
+      (s) => { if (s.exists()) setUser({ uid, ...s.val() }); },
+      (err) => console.error('User listener error:', err)
+    );
+
+    const unsubUsersList = onValue(
+      ref(db, 'users'),
+      (snap) => {
+        if (snap.exists()) {
+          const usersArray = [];
+          snap.forEach((childSnap) => { usersArray.push({ uid: childSnap.key, ...childSnap.val() }); });
+          setUsersList(usersArray);
+          setHasAdmin(usersArray.some(u => u.role === 'admin'));
+        } else {
+          setUsersList([]);
+          setHasAdmin(false);
+        }
+      },
+      (err) => console.error('Users list listener error:', err)
+    );
+
+    const unsubInventory = onValue(
+      ref(db, 'inventory'),
+      (s) => setInventory(s.val() ? Object.values(s.val()) : []),
+      (err) => console.error('Inventory listener error:', err)
+    );
+
+    const unsubTransactions = onValue(
+      ref(db, 'transactions'),
+      (s) => setTransactions(s.val() ? Object.values(s.val()).sort((a, b) => b.transaction_id.localeCompare(a.transaction_id)) : []),
+      (err) => console.error('Transactions listener error:', err)
+    );
+
+    const unsubNotifications = onValue(
+      ref(db, `notifications/${uid}`),
+      (s) => {
+        const notifs = s.val() ? Object.values(s.val()) : [];
+        setNotifications(notifs.sort((a, b) => b.timestamp - a.timestamp));
+      },
+      (err) => console.error('Notifications listener error:', err)
+    );
+
+    const unsubGenres = onValue(
+      ref(db, 'genres'),
+      (s) => setGenres(s.val() ? Object.values(s.val()) : []),
+      (err) => console.error('Genres listener error:', err)
+    );
+
+    // Role-specific actionable checks on session start
+    const todayStr = new Date().toISOString().split('T')[0];
+
+    if (user.role === 'student') {
       get(ref(db, 'transactions')).then(tsnap => {
         if (tsnap.exists()) {
-          const todayStr = new Date().toISOString().split('T')[0];
           Object.values(tsnap.val()).forEach(tx => {
-            if (tx.student_id === userData.id && tx.status === 'Borrowed' && tx.expected_return_date <= todayStr) {
+            if (tx.student_id?.toLowerCase() === user.id?.toLowerCase() && tx.status === 'Borrowed' && tx.expected_return_date <= todayStr) {
               const isOverdue = tx.expected_return_date < todayStr;
               const notifId = `due_alert_${tx.transaction_id}_${todayStr}`;
               get(ref(db, `notifications/${uid}/${notifId}`)).then(nsnap => {
@@ -111,37 +257,33 @@ export function AppProvider({ children }) {
         }
       });
     }
-  };
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (authUser) => {
-      if (authUser) {
-        if (isRegisteringRef.current) {
-          setIsAuthReady(true);
-          return;
+    if (user.role === 'sao') {
+      get(ref(db, 'transactions')).then(tsnap => {
+        if (tsnap.exists()) {
+          Object.values(tsnap.val()).forEach(tx => {
+            if (tx.status === 'Borrowed' && tx.expected_return_date && tx.expected_return_date < todayStr) {
+              const notifId = `sao_overdue_${tx.transaction_id}_${todayStr}`;
+              get(ref(db, `notifications/${uid}/${notifId}`)).then(nsnap => {
+                if (!nsnap.exists()) {
+                  sendNotification(uid, 'Overdue Asset Follow-up', `Transaction ${tx.transaction_id} (${tx.student_id}) is past its return date (${tx.expected_return_date}).`, notifId);
+                }
+              });
+            }
+          });
         }
+      });
+    }
 
-        const userRef = ref(db, `users/${authUser.uid}`);
-        const snap = await get(userRef);
-        
-        if (snap.exists()) {
-          const userData = { uid: authUser.uid, ...snap.val() };
-          attachUserListeners(authUser.uid, userData);
-        } else {
-          await signOut(auth);
-          setUser(null);
-        }
-      } else {
-        setUser(null);
-        setInventory([]);
-        setTransactions([]);
-        setNotifications([]);
-        setGenres([]);
-      }
-      setIsAuthReady(true);
-    });
-    return () => unsubscribe();
-  }, []);
+    return () => {
+      unsubUser();
+      unsubUsersList();
+      unsubInventory();
+      unsubTransactions();
+      unsubNotifications();
+      unsubGenres();
+    };
+  }, [user?.uid]);
 
   const showToast = (message, type = 'success') => { setToast({ message, type }); setTimeout(() => setToast(null), 4000); };
   const clearToast = () => setToast(null);
@@ -195,15 +337,12 @@ export function AppProvider({ children }) {
                            { create: false, read: true, update: false, delete: false };
 
       const newUser = {
-        id: idNumber, name, email, role: assignedRole, department: assignedDepartment,
+        id: idNumber.trim().toUpperCase(), name, email, role: assignedRole, department: assignedDepartment,
         permissions: defaultPerms,
         avatar: `https://ui-avatars.com/api/?name=${name.replace(/ /g, '+')}&background=random&color=fff`
       };
       
       await set(ref(db, `users/${userCred.user.uid}`), newUser);
-      await notifyRole('admin', 'New User Registered', `${name} joined as a ${assignedRole}.`);
-      
-      // Sign out immediately so the user must manually log in
       await signOut(auth);
       setUser(null);
 
@@ -237,13 +376,12 @@ export function AppProvider({ children }) {
                            { create: false, read: true, update: false, delete: false };
 
       const newUser = {
-        id: idNumber, name, email, role: requestedRole, department: assignedDepartment,
+        id: idNumber.trim().toUpperCase(), name, email, role: requestedRole, department: assignedDepartment,
         permissions: defaultPerms,
         avatar: `https://ui-avatars.com/api/?name=${name.replace(/ /g, '+')}&background=random&color=fff`
       };
       
       await set(ref(db, `users/${newUid}`), newUser);
-      await notifyRole('admin', 'Account Provisioned', `System Admin created an account for ${name}.`);
 
       showToast('User account successfully provisioned.');
       setIsLoading(false);
@@ -278,6 +416,7 @@ export function AppProvider({ children }) {
     if (jsonData.users) updates['users'] = jsonData.users;
     if (jsonData.notifications) updates['notifications'] = jsonData.notifications;
     await update(ref(db, '/'), updates);
+    await notifyRole('admin', 'Security Alert: Database Restored', `A database backup was imported by ${user?.name || 'Admin'}.`);
   };
 
   const wipeDatabase = async () => {
@@ -285,9 +424,15 @@ export function AppProvider({ children }) {
     await remove(ref(db, 'transactions'));
     await remove(ref(db, 'genres'));
     await remove(ref(db, 'notifications'));
+    await notifyRole('admin', 'Security Alert: Factory Wipe', `Operational database was wiped by ${user?.name || 'Admin'}.`);
   };
 
-  const logout = async () => { setIsLoading(true); await signOut(auth); setIsLoading(false); };
+  const logout = async () => {
+    setIsLoading(true);
+    await signOut(auth);
+    setIsLoading(false);
+  };
+
   const resetPassword = async (email) => await sendPasswordResetEmail(auth, email);
   
   const changePassword = async (currentPassword, newPassword) => { 
@@ -302,19 +447,26 @@ export function AppProvider({ children }) {
 
   const addInventoryItem = async (item) => { 
     await set(ref(db, `inventory/${item.id}`), item); 
-    await notifyRole('admin', 'Inventory Expanded', `A new asset (${item.inventory_code}) was added to the database.`);
     showToast('Asset added successfully.'); 
   };
   
-  const updateInventoryItem = async (updatedItem) => { await update(ref(db, `inventory/${updatedItem.id}`), updatedItem); showToast('Asset updated.'); };
+  const updateInventoryItem = async (updatedItem) => {
+    const previousItem = inventory.find(i => i.id === updatedItem.id);
+    await update(ref(db, `inventory/${updatedItem.id}`), updatedItem);
+    
+    if (updatedItem.status === 'Damaged' && previousItem?.status !== 'Damaged') {
+      await notifyRole('admin', 'Action Required: Damaged Asset', `${updatedItem.name} (${updatedItem.inventory_code}) was marked as Damaged and needs inspection.`);
+    }
+    showToast('Asset updated.');
+  };
+
   const deleteInventoryItem = async (id) => { await remove(ref(db, `inventory/${id}`)); showToast('Asset removed.', 'warning'); };
   const addGenre = async (name) => { const id = `genre_${Date.now()}`; await set(ref(db, `genres/${id}`), { id, name }); showToast('Category created.'); };
   const deleteGenre = async (id) => { await remove(ref(db, `genres/${id}`)); showToast('Category deleted.', 'warning'); };
 
   const addTransaction = async (tx) => {
     await set(ref(db, `transactions/${tx.transaction_id}`), tx);
-    await notifyRole('sao', 'New Borrow Request', `A new asset request was submitted by ${tx.student_id}.`);
-    if (user) await sendNotification(user.uid, 'Request Submitted', 'Your borrow request has been sent to the SAO for review.');
+    await notifyRole('sao', 'Pending Approval', `Student ${tx.student_id} submitted a new borrow request (${tx.transaction_id}).`);
   };
 
   const updateTransaction = async (txId, updates) => {
@@ -322,24 +474,48 @@ export function AppProvider({ children }) {
     const tx = transactions.find(t => t.transaction_id === txId);
     
     if (tx && updates.status) {
-      const studentData = usersList.find(u => u.id === tx.student_id);
-      if (studentData) {
-        if (updates.status === 'Borrowed') sendNotification(studentData.uid, 'Request Approved', 'Your request was approved. Please claim your asset at the SAO.');
-        if (updates.status === 'Declined') sendNotification(studentData.uid, 'Request Declined', 'Your borrow request was declined by the SAO.');
-        if (updates.status === 'Returned') sendNotification(studentData.uid, 'Return Confirmed', 'Your asset return has been successfully processed.');
+      let targetUid = usersList.find(u => u.id?.toLowerCase() === tx.student_id?.toLowerCase())?.uid;
+
+      if (!targetUid) {
+        const snap = await get(ref(db, 'users'));
+        if (snap.exists()) {
+          const match = Object.entries(snap.val()).find(([, u]) => u.id?.toLowerCase() === tx.student_id?.toLowerCase());
+          if (match) targetUid = match[0];
+        }
+      }
+
+      if (targetUid) {
+        if (updates.status === 'Borrowed') await sendNotification(targetUid, 'Request Approved', 'Your request was approved. Please claim your asset at the SAO.');
+        if (updates.status === 'Declined') await sendNotification(targetUid, 'Request Declined', 'Your borrow request was declined by the SAO.');
+        if (updates.status === 'Returned') await sendNotification(targetUid, 'Return Confirmed', 'Your asset return has been successfully processed.');
       }
     }
   };
 
-  const markNotificationsRead = () => { notifications.forEach(async (n) => { if (!n.read) await update(ref(db, `notifications/${user.uid}/${n.id}`), { read: true }); }); };
-  const clearAllNotifications = async () => { await remove(ref(db, `notifications/${user.uid}`)); setNotifications([]); };
+  const markNotificationRead = async (notifId) => {
+    if (!user?.uid) return;
+    await update(ref(db, `notifications/${user.uid}/${notifId}`), { read: true });
+  };
+
+  const markNotificationsRead = () => {
+    if (!user?.uid) return;
+    notifications.forEach(async (n) => {
+      if (!n.read) await update(ref(db, `notifications/${user.uid}/${n.id}`), { read: true });
+    });
+  };
+
+  const clearAllNotifications = async () => {
+    if (!user?.uid) return;
+    await remove(ref(db, `notifications/${user.uid}`));
+    setNotifications([]);
+  };
 
   return (
     <AppContext.Provider value={{ 
       inventory, addInventoryItem, updateInventoryItem, deleteInventoryItem,
       genres, addGenre, deleteGenre,
       transactions, addTransaction, updateTransaction, 
-      usersList, updateUserRole, updateUserPermissions, notifications, markNotificationsRead, clearAllNotifications,
+      usersList, updateUserRole, updateUserPermissions, notifications, markNotificationRead, markNotificationsRead, clearAllNotifications,
       user, login, registerUser, adminCreateUser, logout, resetPassword, changePassword, updateProfile, hasAdmin,
       verifyPassword, exportDatabase, importDatabase, wipeDatabase,
       isDarkMode, setIsDarkMode, toast, showToast, clearToast, isLoading, isAuthReady,
